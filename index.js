@@ -1,72 +1,82 @@
-
 import express from 'express';
 import cors from 'cors';
 import dotenv from 'dotenv';
+import helmet from 'helmet';
+import cookieParser from 'cookie-parser';
+import compression from 'compression';
+import morgan from 'morgan';
 
-import authRoutes from './routes/authRoutes.js';
-import planRoutes from './routes/planRoutes.js';
-import taskRoutes from './routes/taskRoutes.js';
 
-import {
-  notFound,
-  errorHandler,
-} from './middleware/errorMiddleware.js';
-
+import { apiLimiter } from './middleware/rateLimiter.middleware.js';
+import { notFound, errorHandler } from './middleware/error.middleware.js';
 import connectDB from './config/db.js';
 
-// Load .env file
+import authRoutes from './routes/auth.routes.js';
+import planRoutes from './routes/plan.routes.js';
+import taskRoutes from './routes/task.routes.js';
+import walletRoutes from './routes/wallet.routes.js';
+import teamRoutes from './routes/team.routes.js';
+import dashboardRoutes from './routes/dashboard.routes.js';
+import adminRoutes from './routes/admin.routes.js';
+import notificationRoutes from './routes/notification.routes.js';
+import { startDailyPayoutJob } from './jobs/dailyPayout.job.js';
+
 dotenv.config({ override: true });
-await connectDB();
+
 const app = express();
 
-// Middleware
-app.use(cors());
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+// Security & common middleware
+app.use(helmet());
+app.use(cors({
+  origin: process.env.CLIENT_URL || 'http://localhost:5173',
+  credentials: true,
+}));
+app.use(express.json({ limit: '10kb' }));
+app.use(express.urlencoded({ extended: true, limit: '10kb' }));
+app.use(cookieParser());
+app.use(compression());
+app.use(morgan('dev'));
+
+// Rate limiter only on API
+app.use('/api', apiLimiter);
 
 // API Routes
 app.use('/api/auth', authRoutes);
 app.use('/api/plans', planRoutes);
 app.use('/api/tasks', taskRoutes);
+app.use('/api/wallet', walletRoutes);
+app.use('/api/team', teamRoutes);
+app.use('/api/dashboard', dashboardRoutes);
+app.use('/api/admin', adminRoutes);
+app.use('/api/notifications', notificationRoutes);
 
-// Home route
+// Health route
 app.get('/', (req, res) => {
-  res.send('Vexonix API is running...');
+  res.json({ status: 'OK', message: 'Vexonix API is running...' });
 });
 
-// Error handling middleware
+// 404 handler (imported from middleware, NO duplicate)
 app.use(notFound);
+
+// Global error handler (must be last)
 app.use(errorHandler);
-
-// Read PORT from .env
-// const PORT = Number(process.env.PORT) || 5000;
-
-// Start server
-// const startServer = async () => {
-//   try {
-//     await connectDB();
-
-//     app.listen(PORT, () => {
-//       console.log(
-//         `🚀 Server running in ${process.env.NODE_ENV} mode on port ${PORT}`
-//       );
-//     });
-//   } catch (error) {
-//     console.error('❌ Server startup failed:', error.message);
-//     process.exit(1);
-//   }
-// };
-
+app.use(notFound);
+app.use(errorHandler);  // ✅ sirf reference, bracket NAHI
 const PORT = Number(process.env.PORT) || 5000;
 
-const server = app.listen(PORT, () => {
-    // Log the PORT from .env and the actual server port
-    // database connection is established in connectDB function
-    
-  console.log('PORT from .env:', process.env.PORT);
-  console.log('Actual server port:', server.address().port);
-});
+const startServer = async () => {
+  try {
+    await connectDB();
+    app.listen(PORT, () => {
+      console.log(`🚀 Vexonix API running on port ${PORT} (${process.env.NODE_ENV || 'development'})`);
+    });
+  } catch (error) {
+    console.error('Failed to start server:', error.message);
+    process.exit(1);
+  }
+};
 
-// startServer();
+startServer();
+startDailyPayoutJob();  // ✅ Start the daily payout job
 
 export default app;
