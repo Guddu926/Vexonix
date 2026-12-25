@@ -1,5 +1,6 @@
 import Notification from '../models/Notification.model.js';
 import ApiError from '../utils/ApiError.js';
+import { emitToUser } from '../utils/socketEmitter.js';
 
 // ===============================
 // GET USER NOTIFICATIONS
@@ -46,6 +47,14 @@ export const markAsRead = async (userId, notificationId) => {
     await notification.save();
   }
 
+  // ✅ Real-time unread count update
+  const unreadCount = await Notification.countDocuments({
+    user: userId,
+    isRead: false,
+  });
+
+  emitToUser(userId, 'notification:unread-count', { unreadCount });
+
   return notification;
 };
 
@@ -57,6 +66,9 @@ export const markAllAsRead = async (userId) => {
     { user: userId, isRead: false },
     { $set: { isRead: true, readAt: new Date() } }
   );
+
+  // ✅ Real-time unread count update
+  emitToUser(userId, 'notification:unread-count', { unreadCount: 0 });
 
   return { modifiedCount: result.modifiedCount };
 };
@@ -71,14 +83,31 @@ export const deleteNotification = async (userId, notificationId) => {
   });
 
   if (!notification) throw new ApiError(404, 'Notification not found');
+
+  // ✅ Real-time unread count update
+  const unreadCount = await Notification.countDocuments({
+    user: userId,
+    isRead: false,
+  });
+
+  emitToUser(userId, 'notification:unread-count', { unreadCount });
+
   return notification;
 };
 
 // ===============================
 // CREATE NOTIFICATION (helper for other services)
 // ===============================
-export const createNotification = async ({ user, title, message, type = 'system', referenceId = null, referenceModel = null, actionUrl = null }) => {
-  return await Notification.create({
+export const createNotification = async ({
+  user,
+  title,
+  message,
+  type = 'system',
+  referenceId = null,
+  referenceModel = null,
+  actionUrl = null,
+}) => {
+  const notification = await Notification.create({
     user,
     title,
     message,
@@ -87,4 +116,24 @@ export const createNotification = async ({ user, title, message, type = 'system'
     referenceModel,
     actionUrl,
   });
+
+  // ✅ Real-time event to user
+  emitToUser(user, 'notification:new', {
+    _id: notification._id,
+    title: notification.title,
+    message: notification.message,
+    type: notification.type,
+    actionUrl: notification.actionUrl,
+    createdAt: notification.createdAt,
+  });
+
+  // ✅ Update unread count live
+  const unreadCount = await Notification.countDocuments({
+    user,
+    isRead: false,
+  });
+
+  emitToUser(user, 'notification:unread-count', { unreadCount });
+
+  return notification;
 };

@@ -33,11 +33,11 @@ const userSchema = new mongoose.Schema(
     sponsorId: {
       type: String,
       unique: true,
-      sparse: true, // allow null for legacy users
+      sparse: true,
       trim: true,
     },
 
-    // ✅ Legacy referralCode (keep for compatibility)
+    // ✅ Legacy referralCode
     referralCode: {
       type: String,
       unique: true,
@@ -55,6 +55,40 @@ const userSchema = new mongoose.Schema(
     isTermsAccepted: {
       type: Boolean,
       default: false,
+    },
+
+    // ✅ Email Verification
+    isEmailVerified: {
+      type: Boolean,
+      default: false,
+    },
+    emailVerificationToken: {
+      type: String,
+      select: false,
+    },
+    emailVerificationExpires: {
+      type: Date,
+      select: false,
+    },
+
+    // ✅ OTP Verification (Real-life 6-digit OTP)
+    emailOtp: {
+      type: String,
+      select: false,
+    },
+    emailOtpExpires: {
+      type: Date,
+      select: false,
+    },
+
+    // ✅ Password Reset
+    passwordResetToken: {
+      type: String,
+      select: false,
+    },
+    passwordResetExpires: {
+      type: Date,
+      select: false,
     },
 
     role: { type: String, enum: ['member', 'admin'], default: 'member' },
@@ -79,7 +113,6 @@ userSchema.pre('save', async function () {
 // ✅ Generate numeric sponsorId (6-digit) + referralCode
 userSchema.pre('save', async function () {
   if (!this.sponsorId) {
-    // Generate unique 6-digit number
     let id;
     let exists = true;
     while (exists) {
@@ -97,10 +130,17 @@ userSchema.methods.comparePassword = async function (candidatePassword) {
   return await bcrypt.compare(candidatePassword, this.password);
 };
 
+// ✅ Remove sensitive fields from JSON response
 userSchema.methods.toJSON = function () {
   const obj = this.toObject();
   delete obj.password;
   delete obj.refreshToken;
+  delete obj.emailOtp;
+  delete obj.emailOtpExpires;
+  delete obj.emailVerificationToken;
+  delete obj.emailVerificationExpires;
+  delete obj.passwordResetToken;
+  delete obj.passwordResetExpires;
   return obj;
 };
 

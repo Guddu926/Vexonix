@@ -4,6 +4,7 @@ import Withdrawal from '../models/Withdrawal.model.js';
 import Notification from '../models/Notification.model.js';
 import AdminLog from '../models/AdminLog.model.js';
 import ApiError from '../utils/ApiError.js';
+import { emitToUser, emitToAdmins } from '../utils/socketEmitter.js';
 
 // ===============================
 // GET WALLET
@@ -54,7 +55,7 @@ export const createWithdrawal = async (userId, { amount, method, paymentDetails 
     throw new ApiError(400, 'You already have a pending withdrawal request');
   }
 
-  // Create withdrawal (balance NOT deducted yet — admin approval par hoga)
+  // Create withdrawal
   const withdrawal = await Withdrawal.create({
     user: userId,
     wallet: wallet._id,
@@ -64,14 +65,38 @@ export const createWithdrawal = async (userId, { amount, method, paymentDetails 
     status: 'pending',
   });
 
-  // Notify user
-  await Notification.create({
+  // Create Notification
+  const notification = await Notification.create({
     user: userId,
     title: 'Withdrawal Request Submitted',
     message: `Your withdrawal request of ₹${numAmount} via ${method.toUpperCase()} is pending admin approval.`,
     type: 'withdrawal',
     referenceId: withdrawal._id,
     referenceModel: 'Withdrawal',
+  });
+
+  // ✅ Real-time events to user
+  emitToUser(userId, 'withdrawal:created', {
+    withdrawalId: withdrawal._id,
+    amount: numAmount,
+    method,
+    status: 'pending',
+  });
+
+  emitToUser(userId, 'notification:new', {
+    _id: notification._id,
+    title: notification.title,
+    message: notification.message,
+    type: notification.type,
+    createdAt: notification.createdAt,
+  });
+
+  // ✅ Real-time event to admins
+  emitToAdmins('admin:withdrawal-request', {
+    withdrawalId: withdrawal._id,
+    userId,
+    amount: numAmount,
+    method,
   });
 
   return withdrawal;

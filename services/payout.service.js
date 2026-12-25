@@ -5,6 +5,7 @@ import Transaction from '../models/Transaction.model.js';
 import Notification from '../models/Notification.model.js';
 import PayoutLog from '../models/PayoutLog.model.js';
 import ApiError from '../utils/ApiError.js';
+import { emitToUser, emitToAdmins } from '../utils/socketEmitter.js';
 
 // ===============================
 // GET TODAY DATE (local YYYY-MM-DD)
@@ -95,13 +96,35 @@ export const runDailyPayout = async (triggeredBy = 'cron') => {
       });
 
       // Create notification
-      await Notification.create({
+      const notification = await Notification.create({
         user: user._id,
         title: 'Daily Payout Credited',
         message: `₹${dailyAmount} daily payout from your ${user.plan.name} plan has been credited.`,
         type: 'reward',
         referenceId: user.plan._id,
         referenceModel: 'Plan',
+      });
+
+      // ✅ Real-time events to user
+      emitToUser(user._id, 'wallet:updated', {
+        balance: wallet.balance,
+        totalEarned: wallet.totalEarned,
+        message: `Daily payout ₹${dailyAmount}`,
+      });
+
+      emitToUser(user._id, 'payout:credited', {
+        amount: dailyAmount,
+        planName: user.plan.name,
+        date: today,
+        newBalance: wallet.balance,
+      });
+
+      emitToUser(user._id, 'notification:new', {
+        _id: notification._id,
+        title: notification.title,
+        message: notification.message,
+        type: notification.type,
+        createdAt: notification.createdAt,
       });
 
       results.processed++;
@@ -122,6 +145,16 @@ export const runDailyPayout = async (triggeredBy = 'cron') => {
   payoutLog.errors = results.errors;
   payoutLog.completedAt = new Date();
   await payoutLog.save();
+
+  // ✅ Real-time event to admins
+  emitToAdmins('admin:payout-completed', {
+    date: today,
+    triggeredBy,
+    totalUsers: results.totalUsers,
+    processed: results.processed,
+    failed: results.failed,
+    totalAmount: results.totalAmount,
+  });
 
   return results;
 };

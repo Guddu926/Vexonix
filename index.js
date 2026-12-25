@@ -1,11 +1,12 @@
+import 'dotenv/config';   // ✅ Sabse pehli line — kisi bhi import se pehle
+
+import http from 'http';
 import express from 'express';
 import cors from 'cors';
-import dotenv from 'dotenv';
 import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
 import compression from 'compression';
 import morgan from 'morgan';
-
 
 import { apiLimiter } from './middleware/rateLimiter.middleware.js';
 import { notFound, errorHandler } from './middleware/error.middleware.js';
@@ -20,8 +21,7 @@ import dashboardRoutes from './routes/dashboard.routes.js';
 import adminRoutes from './routes/admin.routes.js';
 import notificationRoutes from './routes/notification.routes.js';
 import { startDailyPayoutJob } from './jobs/dailyPayout.job.js';
-
-dotenv.config({ override: true });
+import { initSocket } from './socket/socket.js';
 
 const app = express();
 
@@ -55,21 +55,31 @@ app.get('/', (req, res) => {
   res.json({ status: 'OK', message: 'Vexonix API is running...' });
 });
 
-// 404 handler (imported from middleware, NO duplicate)
+// 404 handler (sirf ek baar)
 app.use(notFound);
 
-// Global error handler (must be last)
+// Global error handler (sirf ek baar, sabse last)
 app.use(errorHandler);
-app.use(notFound);
-app.use(errorHandler);  // ✅ sirf reference, bracket NAHI
+
 const PORT = Number(process.env.PORT) || 5000;
 
 const startServer = async () => {
   try {
     await connectDB();
-    app.listen(PORT, () => {
-      console.log(`🚀 Vexonix API running on port ${PORT} (${process.env.NODE_ENV || 'development'})`);
+
+    // ✅ Create HTTP server from Express app
+    const httpServer = http.createServer(app);
+
+    // ✅ Initialize Socket.IO with HTTP server
+    initSocket(httpServer);
+
+    // ✅ Listen using httpServer (not app.listen)
+    httpServer.listen(PORT, () => {
+      console.log(`🚀 Vexonix API + Socket.IO running on port ${PORT} (${process.env.NODE_ENV || 'development'})`);
     });
+
+    // ✅ Start daily payout cron job
+    startDailyPayoutJob();
   } catch (error) {
     console.error('Failed to start server:', error.message);
     process.exit(1);
@@ -77,6 +87,5 @@ const startServer = async () => {
 };
 
 startServer();
-startDailyPayoutJob();  // ✅ Start the daily payout job
 
 export default app;

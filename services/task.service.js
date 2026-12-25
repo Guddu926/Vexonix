@@ -4,8 +4,9 @@ import Wallet from '../models/Wallet.model.js';
 import Transaction from '../models/Transaction.model.js';
 import User from '../models/User.model.js';
 import ApiError from '../utils/ApiError.js';
+import { emitToUser, emitToAdmins } from '../utils/socketEmitter.js';
 
-// ✅ Local timezone date (YYYY-MM-DD) — UTC mismatch fix
+// ✅ Local timezone date (YYYY-MM-DD)
 const getTodayDate = () => {
   const now = new Date();
   const offset = now.getTimezoneOffset() * 60000;
@@ -22,7 +23,6 @@ export const getAvailableTasks = async (userId) => {
 
   const today = getTodayDate();
 
-  // Build query: tasks active + (planRequired null/undefined OR matches user plan)
   const query = { isActive: true };
 
   if (user.plan) {
@@ -40,7 +40,6 @@ export const getAvailableTasks = async (userId) => {
 
   const tasks = await Task.find(query).sort({ order: 1 });
 
-  // Find tasks already completed today by this user
   const completedToday = await TaskCompletion.find({
     user: userId,
     completedDate: today,
@@ -67,7 +66,6 @@ export const completeTask = async (userId, taskId) => {
 
   const today = getTodayDate();
 
-  // Check duplicate completion for today
   const existing = await TaskCompletion.findOne({
     user: userId,
     task: taskId,
@@ -75,7 +73,6 @@ export const completeTask = async (userId, taskId) => {
   });
   if (existing) throw new ApiError(400, 'Task already completed today');
 
-  // Create completion record
   const completion = await TaskCompletion.create({
     user: userId,
     task: taskId,
@@ -83,7 +80,6 @@ export const completeTask = async (userId, taskId) => {
     completedDate: today,
   });
 
-  // Update wallet
   const wallet = await Wallet.findOne({ user: userId });
   if (!wallet) throw new ApiError(404, 'Wallet not found');
 
@@ -92,7 +88,6 @@ export const completeTask = async (userId, taskId) => {
   wallet.totalEarned += task.reward;
   await wallet.save();
 
-  // Create transaction record
   await Transaction.create({
     user: userId,
     wallet: wallet._id,
@@ -101,6 +96,26 @@ export const completeTask = async (userId, taskId) => {
     balanceAfter: newBalance,
     description: `Task completed: ${task.title}`,
     reference: completion._id.toString(),
+  });
+
+  // ✅ Real-time socket events
+  emitToUser(userId, 'wallet:updated', {
+    balance: newBalance,
+    totalEarned: wallet.totalEarned,
+    message: `Task completed: ${task.title}`,
+  });
+
+  emitToUser(userId, 'task:completed', {
+    taskId: task._id,
+    title: task.title,
+    reward: task.reward,
+    newBalance,
+  });
+
+  emitToAdmins('admin:task-completed', {
+    userId,
+    taskTitle: task.title,
+    reward: task.reward,
   });
 
   return { completion, newBalance };

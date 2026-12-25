@@ -3,15 +3,16 @@ import User from '../models/User.model.js';
 import Wallet from '../models/Wallet.model.js';
 import Transaction from '../models/Transaction.model.js';
 import Notification from '../models/Notification.model.js';
-import ApiError from '../utils/ApiError.js';
 import PaymentRequest from '../models/PaymentRequest.model.js';
+import ApiError from '../utils/ApiError.js';
+import { emitToUser, emitToAdmins } from '../utils/socketEmitter.js';
 
-
+// Referral commission %
+const REFERRAL_COMMISSION_PERCENT = 10;
 
 // ===============================
 // CREATE PURCHASE REQUEST (User)
 // ===============================
-
 export const createPurchaseRequest = async (userId, planId, { amount, method, paymentDetails }) => {
   const plan = await Plan.findById(planId);
   if (!plan || !plan.isActive) throw new ApiError(404, 'Plan not found or inactive');
@@ -19,7 +20,6 @@ export const createPurchaseRequest = async (userId, planId, { amount, method, pa
   const user = await User.findById(userId);
   if (!user) throw new ApiError(404, 'User not found');
 
-  // Check pending payment request
   const pending = await PaymentRequest.findOne({ user: userId, status: 'pending' });
   if (pending) {
     throw new ApiError(400, 'You already have a pending payment request');
@@ -34,13 +34,37 @@ export const createPurchaseRequest = async (userId, planId, { amount, method, pa
     status: 'pending',
   });
 
-  await Notification.create({
+  const notification = await Notification.create({
     user: userId,
     title: 'Payment Request Submitted',
     message: `Your payment request of ₹${amount} for ${plan.name} plan is pending admin approval.`,
     type: 'system',
     referenceId: request._id,
     referenceModel: 'Plan',
+  });
+
+  // ✅ Real-time events
+  emitToUser(userId, 'payment:requested', {
+    requestId: request._id,
+    planName: plan.name,
+    amount: Number(amount),
+    status: 'pending',
+  });
+
+  emitToUser(userId, 'notification:new', {
+    _id: notification._id,
+    title: notification.title,
+    message: notification.message,
+    type: notification.type,
+    createdAt: notification.createdAt,
+  });
+
+  emitToAdmins('admin:payment-request', {
+    requestId: request._id,
+    userId,
+    userName: user.name,
+    planName: plan.name,
+    amount: Number(amount),
   });
 
   return request;
@@ -57,10 +81,9 @@ export const getUserPurchaseRequests = async (userId, status = null) => {
     .sort({ createdAt: -1 });
 };
 
-
-// Referral commission %
-const REFERRAL_COMMISSION_PERCENT = 10; // sponsor gets 10% of plan price
-
+// ===============================
+// GET ALL PLANS
+// ===============================
 export const getAllPlans = async () => {
   return await Plan.find({ isActive: true }).sort({ order: 1 });
 };
@@ -71,6 +94,9 @@ export const getPlanById = async (planId) => {
   return plan;
 };
 
+// ===============================
+// ACTIVATE PLAN + REFERRAL COMMISSION
+// ===============================
 export const activatePlan = async (userId, planId) => {
   const plan = await Plan.findById(planId);
   if (!plan || !plan.isActive) throw new ApiError(404, 'Plan not found or inactive');
@@ -81,6 +107,20 @@ export const activatePlan = async (userId, planId) => {
   user.plan = plan._id;
   user.planActivatedAt = new Date();
   await user.save();
+
+  // ✅ Plan activated events
+  emitToUser(userId, 'plan:activated', {
+    planId: plan._id,
+    planName: plan.name,
+    dailyAmount: plan.dailyAmount,
+  });
+
+  emitToAdmins('admin:plan-activated', {
+    userId,
+    userName: user.name,
+    planName: plan.name,
+    price: plan.price,
+  });
 
   // ✅ Referral commission to sponsor
   if (user.referredBy) {
@@ -105,13 +145,35 @@ export const activatePlan = async (userId, planId) => {
             reference: user._id.toString(),
           });
 
-          await Notification.create({
+          const sponsorNotif = await Notification.create({
             user: sponsor._id,
             title: 'Referral Commission',
             message: `You earned ₹${commission} from ${user.name}'s ${plan.name} plan purchase.`,
             type: 'reward',
             referenceId: user._id,
             referenceModel: 'User',
+          });
+
+          // ✅ Sponsor real-time events
+          emitToUser(sponsor._id, 'wallet:updated', {
+            balance: sponsorWallet.balance,
+            totalEarned: sponsorWallet.totalEarned,
+            message: `Referral commission ₹${commission}`,
+          });
+
+          emitToUser(sponsor._id, 'referral:commission', {
+            fromUser: user.name,
+            planName: plan.name,
+            commission,
+            newBalance: sponsorWallet.balance,
+          });
+
+          emitToUser(sponsor._id, 'notification:new', {
+            _id: sponsorNotif._id,
+            title: sponsorNotif.title,
+            message: sponsorNotif.message,
+            type: sponsorNotif.type,
+            createdAt: sponsorNotif.createdAt,
           });
         }
       }

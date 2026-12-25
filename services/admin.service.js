@@ -10,6 +10,7 @@ import Transaction from '../models/Transaction.model.js';
 import PaymentRequest from '../models/PaymentRequest.model.js';
 import * as planService from './plan.service.js';
 import ApiError from '../utils/ApiError.js';
+import { emitToUser, emitToAdmins } from '../utils/socketEmitter.js';
 
 // ===============================
 // HELPER: Admin Action Log
@@ -82,7 +83,9 @@ export const createTask = async (adminId, data) => {
     `Created task: ${task.title}`
   );
 
-  return task.populate('planRequired', 'name price');
+  // ✅ Real-time: new task to all users
+  const populatedTask = await task.populate('planRequired', 'name price');
+  return populatedTask;
 };
 
 export const updateTask = async (adminId, taskId, data) => {
@@ -256,6 +259,11 @@ export const updateUserRole = async (adminId, userId, role) => {
     `Changed role of ${user.email} to ${role}`
   );
 
+  emitToUser(user._id, 'user:role-updated', {
+    role,
+    message: `Your role has been updated to ${role}`,
+  });
+
   return user;
 };
 
@@ -274,6 +282,11 @@ export const toggleUserStatus = async (adminId, userId) => {
     { isActive: user.isActive },
     `User ${user.email} ${user.isActive ? 'activated' : 'deactivated'}`
   );
+
+  emitToUser(user._id, 'user:status-updated', {
+    isActive: user.isActive,
+    message: `Your account has been ${user.isActive ? 'activated' : 'deactivated'}`,
+  });
 
   return user;
 };
@@ -323,7 +336,7 @@ export const approveWithdrawal = async (adminId, withdrawalId, transactionId = n
   withdrawal.transactionId = transactionId;
   await withdrawal.save();
 
-  await Notification.create({
+  const notif = await Notification.create({
     user: withdrawal.user,
     title: 'Withdrawal Approved',
     message: `Your withdrawal of ₹${withdrawal.amount} has been approved.`,
@@ -341,6 +354,33 @@ export const approveWithdrawal = async (adminId, withdrawalId, transactionId = n
     `Approved ₹${withdrawal.amount}`
   );
 
+  // ✅ Real-time events
+  emitToUser(withdrawal.user, 'wallet:updated', {
+    balance: wallet.balance,
+    totalWithdrawn: wallet.totalWithdrawn,
+    message: `Withdrawal approved: ₹${withdrawal.amount}`,
+  });
+
+  emitToUser(withdrawal.user, 'withdrawal:status', {
+    withdrawalId: withdrawal._id,
+    status: 'approved',
+    amount: withdrawal.amount,
+    transactionId,
+  });
+
+  emitToUser(withdrawal.user, 'notification:new', {
+    _id: notif._id,
+    title: notif.title,
+    message: notif.message,
+    type: notif.type,
+    createdAt: notif.createdAt,
+  });
+
+  emitToAdmins('admin:withdrawal-processed', {
+    withdrawalId: withdrawal._id,
+    status: 'approved',
+  });
+
   return withdrawal;
 };
 
@@ -357,7 +397,7 @@ export const rejectWithdrawal = async (adminId, withdrawalId, reason) => {
   withdrawal.rejectionReason = reason;
   await withdrawal.save();
 
-  await Notification.create({
+  const notif = await Notification.create({
     user: withdrawal.user,
     title: 'Withdrawal Rejected',
     message: `Your withdrawal of ₹${withdrawal.amount} was rejected. Reason: ${reason}`,
@@ -374,6 +414,27 @@ export const rejectWithdrawal = async (adminId, withdrawalId, reason) => {
     { reason },
     `Rejected ₹${withdrawal.amount}: ${reason}`
   );
+
+  // ✅ Real-time events
+  emitToUser(withdrawal.user, 'withdrawal:status', {
+    withdrawalId: withdrawal._id,
+    status: 'rejected',
+    amount: withdrawal.amount,
+    reason,
+  });
+
+  emitToUser(withdrawal.user, 'notification:new', {
+    _id: notif._id,
+    title: notif.title,
+    message: notif.message,
+    type: notif.type,
+    createdAt: notif.createdAt,
+  });
+
+  emitToAdmins('admin:withdrawal-processed', {
+    withdrawalId: withdrawal._id,
+    status: 'rejected',
+  });
 
   return withdrawal;
 };
@@ -400,7 +461,6 @@ export const approvePaymentRequest = async (adminId, paymentId) => {
     throw new ApiError(400, `Cannot approve payment with status: ${request.status}`);
   }
 
-  // ✅ Activate plan for user (referral commission auto-trigger hoga)
   await planService.activatePlan(request.user._id, request.plan._id);
 
   request.status = 'approved';
@@ -408,7 +468,7 @@ export const approvePaymentRequest = async (adminId, paymentId) => {
   request.processedAt = new Date();
   await request.save();
 
-  await Notification.create({
+  const notif = await Notification.create({
     user: request.user._id,
     title: 'Plan Activated',
     message: `Your ${request.plan.name} plan has been activated successfully.`,
@@ -426,6 +486,27 @@ export const approvePaymentRequest = async (adminId, paymentId) => {
     `Approved payment for ${request.plan.name} plan (₹${request.amount})`
   );
 
+  // ✅ Real-time events
+  emitToUser(request.user._id, 'payment:status', {
+    requestId: request._id,
+    status: 'approved',
+    planName: request.plan.name,
+    amount: request.amount,
+  });
+
+  emitToUser(request.user._id, 'notification:new', {
+    _id: notif._id,
+    title: notif.title,
+    message: notif.message,
+    type: notif.type,
+    createdAt: notif.createdAt,
+  });
+
+  emitToAdmins('admin:payment-processed', {
+    requestId: request._id,
+    status: 'approved',
+  });
+
   return request;
 };
 
@@ -442,7 +523,7 @@ export const rejectPaymentRequest = async (adminId, paymentId, reason) => {
   request.rejectionReason = reason;
   await request.save();
 
-  await Notification.create({
+  const notif = await Notification.create({
     user: request.user,
     title: 'Payment Rejected',
     message: `Your payment request was rejected. Reason: ${reason}`,
@@ -459,6 +540,26 @@ export const rejectPaymentRequest = async (adminId, paymentId, reason) => {
     { reason },
     `Rejected payment for plan: ${reason}`
   );
+
+  // ✅ Real-time events
+  emitToUser(request.user, 'payment:status', {
+    requestId: request._id,
+    status: 'rejected',
+    reason,
+  });
+
+  emitToUser(request.user, 'notification:new', {
+    _id: notif._id,
+    title: notif.title,
+    message: notif.message,
+    type: notif.type,
+    createdAt: notif.createdAt,
+  });
+
+  emitToAdmins('admin:payment-processed', {
+    requestId: request._id,
+    status: 'rejected',
+  });
 
   return request;
 };
@@ -495,7 +596,6 @@ export const getPlatformAnalytics = async () => {
     PaymentRequest.countDocuments({ status: 'pending' }),
   ]);
 
-  // Revenue by plan
   const revenueByPlan = await User.aggregate([
     { $match: { plan: { $ne: null } } },
     {
@@ -521,7 +621,6 @@ export const getPlatformAnalytics = async () => {
 
   const totalRevenue = revenueByPlan.reduce((sum, p) => sum + p.revenue, 0);
 
-  // Last 7 days trends
   const sevenDaysAgo = new Date();
   sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
 
@@ -547,7 +646,6 @@ export const getPlatformAnalytics = async () => {
     { $sort: { _id: 1 } },
   ]);
 
-  // Withdrawal stats
   const withdrawalStats = await Withdrawal.aggregate([
     {
       $group: {
@@ -558,7 +656,6 @@ export const getPlatformAnalytics = async () => {
     },
   ]);
 
-  // Payment stats
   const paymentStats = await PaymentRequest.aggregate([
     {
       $group: {
@@ -569,7 +666,6 @@ export const getPlatformAnalytics = async () => {
     },
   ]);
 
-  // Top referrers
   const topReferrers = await User.aggregate([
     { $match: { referredBy: { $ne: null } } },
     { $group: { _id: '$referredBy', referralsCount: { $sum: 1 } } },
