@@ -20,15 +20,31 @@ const adminLogSchema = new mongoose.Schema(
         'DELETE_PLAN',
         'UPDATE_USER_ROLE',
         'TOGGLE_USER',
+        'FORCE_LOGOUT',
         'APPROVE_WITHDRAWAL',
         'REJECT_WITHDRAWAL',
-        'APPROVE_PAYMENT', // ✅ Added
-        'REJECT_PAYMENT',  // ✅ Added
+        'APPROVE_PAYMENT',
+        'REJECT_PAYMENT',
+        'APPROVE_KYC',
+        'REJECT_KYC',
+        'CREATE_ANNOUNCEMENT', // ✅ Added
+        'UPDATE_ANNOUNCEMENT', // ✅ Added
+        'DELETE_ANNOUNCEMENT', // ✅ Added
+        'UPDATE_TICKET_STATUS',
       ],
     },
     targetModel: {
       type: String,
-      enum: ['Task', 'Plan', 'User', 'Withdrawal', 'PaymentRequest'], // ✅ PaymentRequest added
+      enum: [
+        'Task',
+        'Plan',
+        'User',
+        'Withdrawal',
+        'PaymentRequest',
+        'KYC',
+        'Announcement', // ✅ Added
+        'SupportTicket', // ✅ Added
+      ],
       required: true,
     },
     targetId: {
@@ -36,7 +52,7 @@ const adminLogSchema = new mongoose.Schema(
       required: true,
     },
     changes: {
-      type: mongoose.Schema.Types.Mixed, // before/after snapshot
+      type: mongoose.Schema.Types.Mixed,
       default: {},
     },
     ipAddress: {

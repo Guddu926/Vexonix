@@ -1,15 +1,24 @@
 import { Router } from 'express';
 import * as planController from '../controllers/plan.controller.js';
 import { protect } from '../middleware/auth.middleware.js';
-import validate from '../middleware/validate.middleware.js';
-import { purchaseValidator } from '../validators/payment.validator.js';
+import { uploadSingle } from '../middleware/upload.middleware.js';
 
 const router = Router();
 
+// Public routes
 router.get('/', planController.getPlans);
-router.get('/purchases', protect, planController.getMyPurchases);  // ✅ User purchases
+
+// Protected routes
+router.get('/purchases', protect, planController.getMyPurchases);
 router.get('/:id', planController.getPlan);
 router.post('/:id/activate', protect, planController.activatePlan);
-router.post('/:id/purchase', protect, purchaseValidator, validate, planController.createPurchase);  // ✅ New
+
+// ✅ Purchase route with Cloudinary file upload (multipart/form-data)
+router.post(
+  '/:id/purchase',
+  protect,
+  uploadSingle('paymentScreenshot'),
+  planController.createPurchase
+);
 
 export default router;

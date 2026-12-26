@@ -1,5 +1,6 @@
 import { verifyAccessToken } from '../utils/token.js';
 import User from '../models/User.model.js';
+import BlacklistToken from '../models/BlacklistToken.model.js';
 import ApiError from '../utils/ApiError.js';
 import asyncHandler from '../utils/asyncHandler.js';
 
@@ -14,6 +15,12 @@ export const protect = asyncHandler(async (req, res, next) => {
 
   if (!token) throw new ApiError(401, 'Not authorized, no token provided');
 
+  // ✅ Check blacklist
+  const isBlacklisted = await BlacklistToken.exists({ token });
+  if (isBlacklisted) {
+    throw new ApiError(401, 'Token has been revoked. Please login again.');
+  }
+
   try {
     const decoded = verifyAccessToken(token);
     const user = await User.findById(decoded.id).populate('plan wallet team');
@@ -22,6 +29,7 @@ export const protect = asyncHandler(async (req, res, next) => {
     if (!user.isActive) throw new ApiError(403, 'Account has been deactivated');
 
     req.user = user;
+    req.token = token;
     next();
   } catch (error) {
     if (error.name === 'TokenExpiredError') {

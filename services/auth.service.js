@@ -14,6 +14,11 @@ import {
   sendPasswordResetEmail,
 } from '../utils/email.js';
 import { emitToAdmins, emitToUser } from '../utils/socketEmitter.js';
+import {
+  createSession,
+  blacklistToken,
+  terminateAllSessions,
+} from './session.service.js';
 
 // ===============================
 // VERIFY SPONSOR
@@ -34,9 +39,12 @@ export const verifySponsor = async (sponsorId) => {
 };
 
 // ===============================
-// REGISTER USER (with OTP)
+// REGISTER USER (with OTP + Session)
 // ===============================
-export const registerUser = async ({ name, email, password, sponsorId, isTermsAccepted }) => {
+export const registerUser = async (
+  { name, email, password, sponsorId, isTermsAccepted },
+  req = null
+) => {
   if (!name || !email || !password) {
     throw new ApiError(400, 'Name, email and password are required');
   }
@@ -98,9 +106,17 @@ export const registerUser = async ({ name, email, password, sponsorId, isTermsAc
   user.refreshToken = refreshToken;
   await user.save({ validateBeforeSave: false });
 
+  // ✅ Create session
+  if (req) {
+    try {
+      await createSession(user._id, refreshToken, req);
+    } catch (err) {
+      console.error('Session create failed:', err.message);
+    }
+  }
+
   await user.populate('plan wallet team');
 
-  // ✅ Real-time: notify admins about new user
   emitToAdmins('admin:new-user', {
     userId: user._id,
     name: user.name,
@@ -112,9 +128,9 @@ export const registerUser = async ({ name, email, password, sponsorId, isTermsAc
 };
 
 // ===============================
-// LOGIN
+// LOGIN (with Session)
 // ===============================
-export const loginUser = async ({ email, password }) => {
+export const loginUser = async ({ email, password }, req = null) => {
   if (!email || !password) {
     throw new ApiError(400, 'Email and password are required');
   }
@@ -133,6 +149,15 @@ export const loginUser = async ({ email, password }) => {
   const refreshToken = generateRefreshToken(user._id);
   user.refreshToken = refreshToken;
   await user.save({ validateBeforeSave: false });
+
+  // ✅ Create session
+  if (req) {
+    try {
+      await createSession(user._id, refreshToken, req);
+    } catch (err) {
+      console.error('Session create failed:', err.message);
+    }
+  }
 
   await user.populate('plan wallet team');
 
@@ -166,10 +191,27 @@ export const refreshAccessToken = async (refreshToken) => {
 };
 
 // ===============================
-// LOGOUT
+// LOGOUT (with Blacklist + Session terminate)
 // ===============================
-export const logoutUser = async (userId) => {
+export const logoutUser = async (userId, token = null) => {
   if (!userId) throw new ApiError(400, 'User ID is required');
+
+  // ✅ Blacklist current token
+  if (token) {
+    try {
+      await blacklistToken(token, userId, 'logout');
+    } catch (err) {
+      console.error('Blacklist failed:', err.message);
+    }
+  }
+
+  // ✅ Terminate all sessions
+  try {
+    await terminateAllSessions(userId);
+  } catch (err) {
+    console.error('Session terminate failed:', err.message);
+  }
+
   await User.findByIdAndUpdate(userId, { refreshToken: null });
   return true;
 };
@@ -208,7 +250,6 @@ export const verifyEmailOtp = async (email, otp) => {
   user.emailOtpExpires = undefined;
   await user.save({ validateBeforeSave: false });
 
-  // ✅ Real-time: user verified
   emitToUser(user._id, 'user:verified', {
     email: user.email,
     message: 'Email verified successfully',
@@ -313,6 +354,9 @@ export const resetPassword = async (token, newPassword) => {
   user.passwordResetExpires = undefined;
   await user.save();
 
+  // ✅ Terminate all sessions on password reset
+  await terminateAllSessions(user._id);
+
   return user;
 };
 
@@ -332,6 +376,9 @@ export const changePassword = async (userId, oldPassword, newPassword) => {
 
   user.password = newPassword;
   await user.save();
+
+  // ✅ Terminate all sessions on password change
+  await terminateAllSessions(user._id);
 
   return user;
 };

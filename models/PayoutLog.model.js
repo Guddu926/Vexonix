@@ -3,7 +3,7 @@ import mongoose from 'mongoose';
 const payoutLogSchema = new mongoose.Schema(
   {
     date: {
-      type: String, // YYYY-MM-DD
+      type: String,
       required: true,
       unique: true,
     },
@@ -22,7 +22,7 @@ const payoutLogSchema = new mongoose.Schema(
     skipped: { type: Number, default: 0 },
     failed: { type: Number, default: 0 },
     totalAmount: { type: Number, default: 0 },
-    errors: [
+    failureDetails: [ // ✅ 'errors' → 'failureDetails'
       {
         userId: mongoose.Schema.Types.ObjectId,
         error: String,

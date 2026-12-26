@@ -3,6 +3,7 @@ import Transaction from '../models/Transaction.model.js';
 import Withdrawal from '../models/Withdrawal.model.js';
 import Notification from '../models/Notification.model.js';
 import AdminLog from '../models/AdminLog.model.js';
+import KYC from '../models/KYC.model.js';
 import ApiError from '../utils/ApiError.js';
 import { emitToUser, emitToAdmins } from '../utils/socketEmitter.js';
 
@@ -34,6 +35,15 @@ export const getTransactions = async (userId, limit = 50, page = 1) => {
 // CREATE WITHDRAWAL REQUEST (User)
 // ===============================
 export const createWithdrawal = async (userId, { amount, method, paymentDetails }) => {
+  // ✅ KYC check — withdrawal ke liye mandatory
+  const kyc = await KYC.findOne({ user: userId, status: 'approved' });
+  if (!kyc) {
+    throw new ApiError(
+      403,
+      'KYC verification required for withdrawal. Please submit KYC first.'
+    );
+  }
+
   const wallet = await Wallet.findOne({ user: userId });
   if (!wallet) throw new ApiError(404, 'Wallet not found');
 

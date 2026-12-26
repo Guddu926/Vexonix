@@ -22,6 +22,12 @@ import adminRoutes from './routes/admin.routes.js';
 import notificationRoutes from './routes/notification.routes.js';
 import { startDailyPayoutJob } from './jobs/dailyPayout.job.js';
 import { initSocket } from './socket/socket.js';
+import uploadRoutes from './routes/upload.routes.js';
+import kycRoutes from './routes/kyc.routes.js';
+import sessionRoutes from './routes/session.routes.js';
+import announcementRoutes from './routes/announcement.routes.js';
+import supportTicketRoutes from './routes/supportTicket.routes.js';
+
 
 const app = express();
 
@@ -49,7 +55,12 @@ app.use('/api/team', teamRoutes);
 app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/notifications', notificationRoutes);
-
+app.use('/api/upload', uploadRoutes);
+app.use('/api/kyc', kycRoutes);
+// ... existing routes ke saath
+app.use('/api/sessions', sessionRoutes);
+app.use('/api/announcements', announcementRoutes);
+app.use('/api/support', supportTicketRoutes);
 // Health route
 app.get('/', (req, res) => {
   res.json({ status: 'OK', message: 'Vexonix API is running...' });

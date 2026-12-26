@@ -35,7 +35,7 @@ const notificationSchema = new mongoose.Schema(
     },
     referenceModel: {
       type: String,
-      enum: ['Task', 'Transaction', 'Withdrawal', 'Plan', 'User', null],  // ✅ 'User' add kiya
+      enum: ['Task', 'Transaction', 'Withdrawal', 'Plan', 'User', 'KYC', 'SupportTicket', null],
       default: null,
     },
     actionUrl: {

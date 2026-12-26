@@ -11,9 +11,24 @@ import PaymentRequest from '../models/PaymentRequest.model.js';
 import * as planService from './plan.service.js';
 import ApiError from '../utils/ApiError.js';
 import { emitToUser, emitToAdmins } from '../utils/socketEmitter.js';
+import { forceLogoutUser } from './session.service.js';
 
 // ===============================
-// HELPER: Admin Action Log
+// HELPER: Extract Client IP
+// ===============================
+const getClientIp = (req) => {
+  if (!req) return null;
+  return (
+    req.headers?.['x-forwarded-for']?.split(',')[0]?.trim() ||
+    req.ip ||
+    req.connection?.remoteAddress ||
+    req.socket?.remoteAddress ||
+    null
+  );
+};
+
+// ===============================
+// HELPER: Admin Action Log (with IP)
 // ===============================
 const logAdminAction = async (
   adminId,
@@ -21,7 +36,8 @@ const logAdminAction = async (
   targetModel,
   targetId,
   changes = {},
-  description = ''
+  description = '',
+  ipAddress = null
 ) => {
   try {
     await AdminLog.create({
@@ -31,6 +47,7 @@ const logAdminAction = async (
       targetId,
       changes,
       description,
+      ipAddress,
     });
   } catch (err) {
     console.error('AdminLog failed:', err.message);
@@ -46,7 +63,7 @@ export const getAllTasks = async () => {
     .sort({ order: 1 });
 };
 
-export const createTask = async (adminId, data) => {
+export const createTask = async (adminId, data, req = null) => {
   const { title, description, type, reward, planRequired, isDaily, order } = data;
 
   if (!title || !description || reward === undefined) {
@@ -80,15 +97,14 @@ export const createTask = async (adminId, data) => {
     'Task',
     task._id,
     { title: task.title, reward: task.reward },
-    `Created task: ${task.title}`
+    `Created task: ${task.title}`,
+    getClientIp(req)
   );
 
-  // ✅ Real-time: new task to all users
-  const populatedTask = await task.populate('planRequired', 'name price');
-  return populatedTask;
+  return task.populate('planRequired', 'name price');
 };
 
-export const updateTask = async (adminId, taskId, data) => {
+export const updateTask = async (adminId, taskId, data, req = null) => {
   const task = await Task.findById(taskId);
   if (!task) throw new ApiError(404, 'Task not found');
 
@@ -113,13 +129,14 @@ export const updateTask = async (adminId, taskId, data) => {
     'Task',
     task._id,
     { before, after: task.toObject() },
-    `Updated task: ${task.title}`
+    `Updated task: ${task.title}`,
+    getClientIp(req)
   );
 
   return task.populate('planRequired', 'name price');
 };
 
-export const toggleTaskStatus = async (adminId, taskId) => {
+export const toggleTaskStatus = async (adminId, taskId, req = null) => {
   const task = await Task.findById(taskId);
   if (!task) throw new ApiError(404, 'Task not found');
 
@@ -132,13 +149,14 @@ export const toggleTaskStatus = async (adminId, taskId) => {
     'Task',
     task._id,
     { isActive: task.isActive },
-    `Task ${task.isActive ? 'activated' : 'deactivated'}: ${task.title}`
+    `Task ${task.isActive ? 'activated' : 'deactivated'}: ${task.title}`,
+    getClientIp(req)
   );
 
   return task;
 };
 
-export const deleteTask = async (adminId, taskId) => {
+export const deleteTask = async (adminId, taskId, req = null) => {
   const task = await Task.findByIdAndDelete(taskId);
   if (!task) throw new ApiError(404, 'Task not found');
 
@@ -148,7 +166,8 @@ export const deleteTask = async (adminId, taskId) => {
     'Task',
     task._id,
     { title: task.title },
-    `Deleted task: ${task.title}`
+    `Deleted task: ${task.title}`,
+    getClientIp(req)
   );
 
   return task;
@@ -161,7 +180,7 @@ export const getAllPlans = async () => {
   return await Plan.find().sort({ order: 1 });
 };
 
-export const createPlan = async (adminId, data) => {
+export const createPlan = async (adminId, data, req = null) => {
   const { name, price, dailyAmount, features, order } = data;
 
   if (!name || price === undefined || dailyAmount === undefined) {
@@ -186,13 +205,14 @@ export const createPlan = async (adminId, data) => {
     'Plan',
     plan._id,
     { name: plan.name, price: plan.price },
-    `Created plan: ${plan.name}`
+    `Created plan: ${plan.name}`,
+    getClientIp(req)
   );
 
   return plan;
 };
 
-export const updatePlan = async (adminId, planId, data) => {
+export const updatePlan = async (adminId, planId, data, req = null) => {
   const plan = await Plan.findByIdAndUpdate(planId, data, {
     new: true,
     runValidators: true,
@@ -205,13 +225,14 @@ export const updatePlan = async (adminId, planId, data) => {
     'Plan',
     plan._id,
     { after: plan.toObject() },
-    `Updated plan: ${plan.name}`
+    `Updated plan: ${plan.name}`,
+    getClientIp(req)
   );
 
   return plan;
 };
 
-export const deletePlan = async (adminId, planId) => {
+export const deletePlan = async (adminId, planId, req = null) => {
   const plan = await Plan.findByIdAndDelete(planId);
   if (!plan) throw new ApiError(404, 'Plan not found');
 
@@ -221,7 +242,8 @@ export const deletePlan = async (adminId, planId) => {
     'Plan',
     plan._id,
     { name: plan.name },
-    `Deleted plan: ${plan.name}`
+    `Deleted plan: ${plan.name}`,
+    getClientIp(req)
   );
 
   return plan;
@@ -237,7 +259,7 @@ export const getAllUsers = async () => {
     .sort({ createdAt: -1 });
 };
 
-export const updateUserRole = async (adminId, userId, role) => {
+export const updateUserRole = async (adminId, userId, role, req = null) => {
   if (!['member', 'admin'].includes(role)) {
     throw new ApiError(400, 'Invalid role. Must be member or admin');
   }
@@ -256,7 +278,8 @@ export const updateUserRole = async (adminId, userId, role) => {
     'User',
     user._id,
     { role },
-    `Changed role of ${user.email} to ${role}`
+    `Changed role of ${user.email} to ${role}`,
+    getClientIp(req)
   );
 
   emitToUser(user._id, 'user:role-updated', {
@@ -267,7 +290,7 @@ export const updateUserRole = async (adminId, userId, role) => {
   return user;
 };
 
-export const toggleUserStatus = async (adminId, userId) => {
+export const toggleUserStatus = async (adminId, userId, req = null) => {
   const user = await User.findById(userId);
   if (!user) throw new ApiError(404, 'User not found');
 
@@ -280,7 +303,8 @@ export const toggleUserStatus = async (adminId, userId) => {
     'User',
     user._id,
     { isActive: user.isActive },
-    `User ${user.email} ${user.isActive ? 'activated' : 'deactivated'}`
+    `User ${user.email} ${user.isActive ? 'activated' : 'deactivated'}`,
+    getClientIp(req)
   );
 
   emitToUser(user._id, 'user:status-updated', {
@@ -289,6 +313,29 @@ export const toggleUserStatus = async (adminId, userId) => {
   });
 
   return user;
+};
+
+export const adminForceLogout = async (adminId, userId, req = null) => {
+  const user = await User.findById(userId);
+  if (!user) throw new ApiError(404, 'User not found');
+
+  await forceLogoutUser(userId);
+
+  await logAdminAction(
+    adminId,
+    'FORCE_LOGOUT',
+    'User',
+    userId,
+    {},
+    `Force logout user: ${user.email}`,
+    getClientIp(req)
+  );
+
+  emitToUser(userId, 'user:force-logout', {
+    message: 'You have been logged out by admin',
+  });
+
+  return { message: 'User force logged out successfully' };
 };
 
 // ===============================
@@ -302,7 +349,7 @@ export const getAllWithdrawals = async (status = null) => {
     .sort({ createdAt: -1 });
 };
 
-export const approveWithdrawal = async (adminId, withdrawalId, transactionId = null) => {
+export const approveWithdrawal = async (adminId, withdrawalId, transactionId = null, req = null) => {
   const withdrawal = await Withdrawal.findById(withdrawalId);
   if (!withdrawal) throw new ApiError(404, 'Withdrawal not found');
   if (withdrawal.status !== 'pending') {
@@ -351,10 +398,10 @@ export const approveWithdrawal = async (adminId, withdrawalId, transactionId = n
     'Withdrawal',
     withdrawal._id,
     {},
-    `Approved ₹${withdrawal.amount}`
+    `Approved ₹${withdrawal.amount}`,
+    getClientIp(req)
   );
 
-  // ✅ Real-time events
   emitToUser(withdrawal.user, 'wallet:updated', {
     balance: wallet.balance,
     totalWithdrawn: wallet.totalWithdrawn,
@@ -384,7 +431,7 @@ export const approveWithdrawal = async (adminId, withdrawalId, transactionId = n
   return withdrawal;
 };
 
-export const rejectWithdrawal = async (adminId, withdrawalId, reason) => {
+export const rejectWithdrawal = async (adminId, withdrawalId, reason, req = null) => {
   const withdrawal = await Withdrawal.findById(withdrawalId);
   if (!withdrawal) throw new ApiError(404, 'Withdrawal not found');
   if (withdrawal.status !== 'pending') {
@@ -412,10 +459,10 @@ export const rejectWithdrawal = async (adminId, withdrawalId, reason) => {
     'Withdrawal',
     withdrawal._id,
     { reason },
-    `Rejected ₹${withdrawal.amount}: ${reason}`
+    `Rejected ₹${withdrawal.amount}: ${reason}`,
+    getClientIp(req)
   );
 
-  // ✅ Real-time events
   emitToUser(withdrawal.user, 'withdrawal:status', {
     withdrawalId: withdrawal._id,
     status: 'rejected',
@@ -451,7 +498,7 @@ export const getAllPaymentRequests = async (status = null) => {
     .sort({ createdAt: -1 });
 };
 
-export const approvePaymentRequest = async (adminId, paymentId) => {
+export const approvePaymentRequest = async (adminId, paymentId, req = null) => {
   const request = await PaymentRequest.findById(paymentId)
     .populate('plan')
     .populate('user');
@@ -483,10 +530,10 @@ export const approvePaymentRequest = async (adminId, paymentId) => {
     'PaymentRequest',
     request._id,
     { amount: request.amount },
-    `Approved payment for ${request.plan.name} plan (₹${request.amount})`
+    `Approved payment for ${request.plan.name} plan (₹${request.amount})`,
+    getClientIp(req)
   );
 
-  // ✅ Real-time events
   emitToUser(request.user._id, 'payment:status', {
     requestId: request._id,
     status: 'approved',
@@ -510,7 +557,7 @@ export const approvePaymentRequest = async (adminId, paymentId) => {
   return request;
 };
 
-export const rejectPaymentRequest = async (adminId, paymentId, reason) => {
+export const rejectPaymentRequest = async (adminId, paymentId, reason, req = null) => {
   const request = await PaymentRequest.findById(paymentId);
   if (!request) throw new ApiError(404, 'Payment request not found');
   if (request.status !== 'pending') {
@@ -538,10 +585,10 @@ export const rejectPaymentRequest = async (adminId, paymentId, reason) => {
     'PaymentRequest',
     request._id,
     { reason },
-    `Rejected payment for plan: ${reason}`
+    `Rejected payment for plan: ${reason}`,
+    getClientIp(req)
   );
 
-  // ✅ Real-time events
   emitToUser(request.user, 'payment:status', {
     requestId: request._id,
     status: 'rejected',

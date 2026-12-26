@@ -5,6 +5,7 @@ import { adminOnly } from '../middleware/admin.middleware.js';
 
 const router = Router();
 
+// All routes require authentication + admin role
 router.use(protect, adminOnly);
 
 // ===== TASKS =====
@@ -24,6 +25,7 @@ router.delete('/plans/:id', adminController.deletePlan);
 router.get('/users', adminController.getAllUsers);
 router.patch('/users/:id/role', adminController.updateUserRole);
 router.patch('/users/:id/toggle', adminController.toggleUser);
+router.post('/users/:id/force-logout', adminController.forceLogoutUser);
 
 // ===== WITHDRAWALS =====
 router.get('/withdrawals', adminController.getWithdrawals);
@@ -44,5 +46,20 @@ router.get('/logs', adminController.getAdminLogs);
 
 // ===== ANALYTICS =====
 router.get('/analytics', adminController.getAnalytics);
+
+// ===== KYC =====
+router.get('/kyc', adminController.getAllKYC);
+router.patch('/kyc/:id/approve', adminController.approveKYC);
+router.patch('/kyc/:id/reject', adminController.rejectKYC);
+
+// ===== ANNOUNCEMENTS ✅ NEW =====
+router.get('/announcements', adminController.getAllAnnouncements);
+router.post('/announcements', adminController.createAnnouncement);
+router.put('/announcements/:id', adminController.updateAnnouncement);
+router.delete('/announcements/:id', adminController.deleteAnnouncement);
+
+// ===== SUPPORT TICKETS =====
+router.get('/tickets', adminController.getAllTickets);
+router.patch('/tickets/:id/status', adminController.updateTicketStatus);
 
 export default router;

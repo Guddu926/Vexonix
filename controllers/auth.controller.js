@@ -17,10 +17,10 @@ export const verifySponsor = asyncHandler(async (req, res) => {
 });
 
 // ===============================
-// REGISTER
+// REGISTER (with session create)
 // ===============================
 export const register = asyncHandler(async (req, res) => {
-  const { user, accessToken, refreshToken } = await authService.registerUser(req.body);
+  const { user, accessToken, refreshToken } = await authService.registerUser(req.body, req);
 
   res.cookie('accessToken', accessToken, { ...cookieOptions, maxAge: 15 * 60 * 1000 });
   res.cookie('refreshToken', refreshToken, { ...cookieOptions, maxAge: 7 * 24 * 60 * 60 * 1000 });
@@ -29,10 +29,10 @@ export const register = asyncHandler(async (req, res) => {
 });
 
 // ===============================
-// LOGIN
+// LOGIN (with session create)
 // ===============================
 export const login = asyncHandler(async (req, res) => {
-  const { user, accessToken, refreshToken } = await authService.loginUser(req.body);
+  const { user, accessToken, refreshToken } = await authService.loginUser(req.body, req);
 
   res.cookie('accessToken', accessToken, { ...cookieOptions, maxAge: 15 * 60 * 1000 });
   res.cookie('refreshToken', refreshToken, { ...cookieOptions, maxAge: 7 * 24 * 60 * 60 * 1000 });
@@ -54,10 +54,10 @@ export const refresh = asyncHandler(async (req, res) => {
 });
 
 // ===============================
-// LOGOUT
+// LOGOUT (with token blacklist + session terminate)
 // ===============================
 export const logout = asyncHandler(async (req, res) => {
-  await authService.logoutUser(req.user._id);
+  await authService.logoutUser(req.user._id, req.token);
   res.clearCookie('accessToken');
   res.clearCookie('refreshToken');
   res.json(new ApiResponse(200, null, 'Logged out successfully'));
@@ -86,7 +86,7 @@ export const verifyEmail = asyncHandler(async (req, res) => {
 });
 
 // ===============================
-// VERIFY EMAIL OTP (6-digit OTP) ✅ NEW
+// VERIFY EMAIL OTP (6-digit OTP)
 // ===============================
 export const verifyEmailOtp = asyncHandler(async (req, res) => {
   const { email, otp } = req.body;
@@ -109,7 +109,7 @@ export const resendVerification = asyncHandler(async (req, res) => {
 });
 
 // ===============================
-// RESEND OTP ✅ NEW
+// RESEND OTP
 // ===============================
 export const resendOtp = asyncHandler(async (req, res) => {
   const result = await authService.resendOtp(req.user._id);
